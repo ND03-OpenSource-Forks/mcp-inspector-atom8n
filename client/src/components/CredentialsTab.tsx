@@ -114,6 +114,7 @@ interface CredentialsTabProps {
   config: InspectorConfig;
   credentialsFolderPath: string;
   setCredentialsFolderPath: (path: string) => void;
+  onUseEverClawFolder: () => Promise<void>;
   rawCredentials: RawCredentials | null;
   setRawCredentials: (creds: RawCredentials | null) => void;
   onTestConnection?: (
@@ -174,6 +175,7 @@ const CredentialsTab = ({
   config,
   credentialsFolderPath,
   setCredentialsFolderPath,
+  onUseEverClawFolder,
   rawCredentials,
   setRawCredentials,
   onTestConnection,
@@ -184,6 +186,7 @@ const CredentialsTab = ({
 }: CredentialsTabProps) => {
   const [entries, setEntries] = useState<CredentialEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isUsingEverClawFolder, setIsUsingEverClawFolder] = useState(false);
   const [refreshingKey, setRefreshingKey] = useState<string | null>(null);
   const [editingEntry, setEditingEntry] = useState<CredentialEntry | null>(
     null,
@@ -367,7 +370,6 @@ const CredentialsTab = ({
             data.absolutePath,
           );
           setCredentialsFolderPath(data.path);
-          localStorage.setItem("credentialsFolderPath", data.path);
           loadCredentials(data.path);
         } else {
           console.log("[CredentialsTab] Folder picker cancelled");
@@ -383,6 +385,24 @@ const CredentialsTab = ({
     }
   }, [config, setCredentialsFolderPath, loadCredentials, toast]);
 
+  const handleUseEverClawFolder = useCallback(async () => {
+    setIsUsingEverClawFolder(true);
+    try {
+      await onUseEverClawFolder();
+      setIsEditingFolderPath(false);
+      setFolderPathDraft("");
+    } catch (error) {
+      toast({
+        title: "Could not use EverClaw folder",
+        description:
+          error instanceof Error ? error.message : "Failed to switch folders",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUsingEverClawFolder(false);
+    }
+  }, [onUseEverClawFolder, toast]);
+
   // Handle manual folder path submission
   const handleManualFolderPath = useCallback(
     (path: string) => {
@@ -390,7 +410,6 @@ const CredentialsTab = ({
       if (!trimmed) return;
       console.log("[CredentialsTab] Manual folder path entered:", trimmed);
       setCredentialsFolderPath(trimmed);
-      localStorage.setItem("credentialsFolderPath", trimmed);
       setIsEditingFolderPath(false);
       setFolderPathDraft("");
       loadCredentials(trimmed);
@@ -559,7 +578,6 @@ const CredentialsTab = ({
       const loadedFolderPath = data.folderPath || targetCredentialsFolderPath;
       if (!credentialsFolderPath) {
         setCredentialsFolderPath(loadedFolderPath);
-        localStorage.setItem("credentialsFolderPath", loadedFolderPath);
       }
       loadCredentials(loadedFolderPath);
     } catch (error) {
@@ -735,7 +753,6 @@ const CredentialsTab = ({
         // Update folder path if not set yet
         if (!credentialsFolderPath && targetFolderPath) {
           setCredentialsFolderPath(targetFolderPath);
-          localStorage.setItem("credentialsFolderPath", targetFolderPath);
         }
 
         // Reload all credentials from the folder
@@ -1965,6 +1982,20 @@ const CredentialsTab = ({
                 <FolderOpen className="w-4 h-4 mr-2" />
               )}
               {credentialsFolderPath ? "Change Folder" : "Choose Folder"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleUseEverClawFolder}
+              disabled={isLoading || isUsingEverClawFolder}
+              title="Use the note workspace's .everclaw/Application/MCP-Inspector folder"
+            >
+              {isUsingEverClawFolder ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <FolderOpen className="w-4 h-4 mr-2" />
+              )}
+              Use EverClaw folder
             </Button>
             {credentialsFolderPath && (
               <Button

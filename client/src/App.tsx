@@ -24,6 +24,11 @@ import { OAuthStateMachine } from "./lib/oauth-state-machine";
 import { cacheToolOutputSchemas } from "./utils/schemaUtils";
 import { cleanParams } from "./utils/paramUtils";
 import type { JsonSchemaType } from "./utils/jsonUtils";
+import {
+  getWorkspaceCredentialsFolderPath,
+  isEmbeddedInFrame,
+  requestVSCodeWorkspacePath,
+} from "./utils/vscodeBridge";
 import React, {
   Suspense,
   useCallback,
@@ -254,10 +259,71 @@ const App = () => {
     string | null
   >(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  // [CREDENTIALS] State for credential management
-  const [credentialsFolderPath, setCredentialsFolderPath] = useState<string>(
-    () => localStorage.getItem("credentialsFolderPath") || "./data",
-  );
+  // [CREDENTIALS] State for credential management.
+  // Inside VSCode the folder defaults to <workspace>/.everclaw/Application/MCP-Inspector
+  // and user overrides are stored per workspace. Standalone keeps the global key.
+  // While embedded, start empty until the VSCode bridge answers (or times out).
+  const [credentialsFolderPath, setCredentialsFolderPathState] =
+    useState<string>(() =>
+      isEmbeddedInFrame()
+        ? ""
+        : localStorage.getItem("credentialsFolderPath") || "./data",
+    );
+  const credentialsStorageKeyRef = useRef("credentialsFolderPath");
+  const credentialsWorkspacePathRef = useRef<string | null>(null);
+  const setCredentialsFolderPath = useCallback((path: string) => {
+    setCredentialsFolderPathState(path);
+    localStorage.setItem(credentialsStorageKeyRef.current, path);
+  }, []);
+
+  useEffect(() => {
+    if (!isEmbeddedInFrame()) return;
+    let cancelled = false;
+    void requestVSCodeWorkspacePath()
+      .catch((error) => {
+        console.warn("[App:credentials] Workspace lookup failed", error);
+        return null;
+      })
+      .then((workspacePath) => {
+        if (cancelled) return;
+        if (!workspacePath) {
+          setCredentialsFolderPathState(
+            (current) =>
+              current ||
+              localStorage.getItem("credentialsFolderPath") ||
+              "./data",
+          );
+          return;
+        }
+        const storageKey = `credentialsFolderPath:${workspacePath}`;
+        credentialsWorkspacePathRef.current = workspacePath;
+        credentialsStorageKeyRef.current = storageKey;
+        const resolvedPath =
+          localStorage.getItem(storageKey) ||
+          getWorkspaceCredentialsFolderPath(workspacePath);
+        console.log("[App:credentials] VSCode workspace detected", {
+          workspacePath,
+          credentialsFolderPath: resolvedPath,
+        });
+        setCredentialsFolderPathState(resolvedPath);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const handleUseEverClawFolder = useCallback(async () => {
+    const workspacePath =
+      credentialsWorkspacePathRef.current ||
+      (await requestVSCodeWorkspacePath(5000));
+    if (!workspacePath) {
+      throw new Error(
+        "Could not find the note workspace. Open the Inspector from EverClaw's App Center, or reload EverClaw if it is already open there.",
+      );
+    }
+    credentialsWorkspacePathRef.current = workspacePath;
+    credentialsStorageKeyRef.current = `credentialsFolderPath:${workspacePath}`;
+    setCredentialsFolderPath(getWorkspaceCredentialsFolderPath(workspacePath));
+  }, [setCredentialsFolderPath]);
   const [rawCredentials, setRawCredentials] = useState<RawCredentials | null>(
     null,
   );
@@ -1957,6 +2023,7 @@ const App = () => {
                           config={config}
                           credentialsFolderPath={credentialsFolderPath}
                           setCredentialsFolderPath={setCredentialsFolderPath}
+                          onUseEverClawFolder={handleUseEverClawFolder}
                           rawCredentials={rawCredentials}
                           setRawCredentials={setRawCredentials}
                           onTestConnection={handleTestConnection}
@@ -2020,6 +2087,7 @@ const App = () => {
                     config={config}
                     credentialsFolderPath={credentialsFolderPath}
                     setCredentialsFolderPath={setCredentialsFolderPath}
+                    onUseEverClawFolder={handleUseEverClawFolder}
                     rawCredentials={rawCredentials}
                     setRawCredentials={setRawCredentials}
                     onTestConnection={handleTestConnection}
